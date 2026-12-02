@@ -8968,6 +8968,14 @@ def queue_create(request):
                 'position', 'phone', 'birth_date', 'action'
             ]
 
+            data = payload.get("data")
+            if (
+                isinstance(data, dict)
+                and data.get("action") == "Создание"
+                and data.get("ad_bitrix_only") is True
+            ):
+                required_fields.remove("birth_date")
+
             final_status, missing = validate_and_create_record(
                 payload, required_fields, action_name='CREATE'
             )
