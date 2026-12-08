@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кассиры УКМ-4</title>
+
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;padding:24px;background:#f3f6fb;color:#172033;font:16px/1.5 Arial,sans-serif}
+    main{max-width:1450px;margin:auto}
+    .card{background:white;border-radius:16px;padding:24px;margin-bottom:18px;box-shadow:0 6px 24px #1720330b}
+    h1{margin:8px 0;font-size:30px}
+    h2{margin:0 0 12px}
+    .muted{color:#64748b}
+    a{color:#1d4ed8;text-decoration:none}
+    .head,.toolbar,.stats,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+    .head{justify-content:space-between}
+    .toolbar{margin-top:20px}
+    .toolbar label{flex:1;min-width:190px}
+    label span{display:block;color:#526078;font-size:14px;margin-bottom:5px}
+    input,select,button{font:inherit;border:1px solid #cbd5e1;border-radius:10px;padding:11px 13px}
+    input,select{width:100%;background:white}
+    button{cursor:pointer;background:#eff4fb;color:#243750;font-weight:700;white-space:nowrap}
+    button.danger{background:#b91c1c;color:white;border-color:#b91c1c}
+    button:disabled{opacity:.5;cursor:default}
+    .stats{margin-top:18px}
+    .stat{padding:10px 18px;background:#f5f7fb;border-radius:12px}
+    .stat strong{font-size:23px;margin-left:10px}
+    #notice{padding:12px 15px;border-radius:10px;margin-top:16px;background:#eff6ff}
+    #notice.bad{background:#fee2e2;color:#991b1b}
+    .actions{justify-content:space-between;margin:16px 0}
+    .scroll{overflow:auto;max-height:70vh}
+    table{width:100%;border-collapse:collapse;min-width:1000px}
+    td,th{text-align:left;padding:13px 10px;border-bottom:1px solid #e5eaf2;vertical-align:top}
+    th{position:sticky;top:0;background:#f8fafc;color:#526078;font-size:14px}
+    input[type=checkbox]{width:19px;height:19px;cursor:pointer}
+    .badge{display:inline-block;border-radius:20px;padding:4px 10px;font-size:13px;font-weight:700}
+    .active{background:#dcfce7;color:#166534}
+    .blocked{background:#e2e8f0;color:#475569}
+    .pending{background:#fef3c7;color:#92400e}
+    .failed{background:#fee2e2;color:#991b1b}
+    details{font-size:14px}
+    summary{cursor:pointer;color:#1d4ed8}
+    dl{max-width:450px;margin:10px 0}
+    dt{font-weight:bold}
+    dd{margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+    dialog{border:0;border-radius:16px;padding:26px;width:min(520px,94vw);box-shadow:0 20px 70px #0003}
+    dialog::backdrop{background:#0f172a88}
+    dialog ul{max-height:200px;overflow:auto;padding-left:22px}
+    dialog .actions{justify-content:flex-end}
+    .empty{text-align:center;color:#64748b;padding:35px}
+    @media(max-width:700px){
+      body{padding:10px}
+      .card{padding:16px}
+      h1{font-size:25px}
+      .toolbar label{min-width:100%;flex:auto}
+    }
+  </style>
+</head>
+
+<body>
+<main>
+  <section class="card">
+    <div class="head">
+      <a href="{% url 'ukm_rotation_dashboard' %}">
+        ← Обновление паролей
+      </a>
+
+      <div class="head">
+        <span class="muted">
+          {{ bitrix_identity.fio }}
+        </span>
+
+        <form
+          method="post"
+          action="{% url 'ukm_rotation_logout' %}"
+        >
+          {% csrf_token %}
+          <button type="submit">Выйти</button>
+        </form>
+      </div>
+    </div>
+
+    <h1>Кассиры УКМ-4</h1>
+
+    <div class="muted">
+      Выберите магазин, найдите сотрудников
+      и заблокируйте доступ.
+      Все поля записи можно открыть
+      в строке сотрудника.
+    </div>
+
+    <div class="toolbar">
+      <label>
+        <span>Поиск магазина</span>
+        <input
+          id="store-search"
+          placeholder="Номер, название или адрес"
+        >
+      </label>
+
+      <label style="flex:2">
+        <span>Магазин</span>
+        <select id="store">
+          <option value="">Выберите магазин</option>
+        </select>
+      </label>
+
+      <button id="refresh">
+        Обновить список
+      </button>
+    </div>
+
+    <div
+      id="notice"
+      role="status"
+      aria-live="polite"
+    >
+      Сначала выберите магазин.
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        Всего
+        <strong id="total">—</strong>
+      </div>
+
+      <div class="stat">
+        Заблокированы
+        <strong id="blocked-count">—</strong>
+      </div>
+
+      <div class="stat">
+        Ожидают подтверждения
+        <strong id="pending-count">—</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="toolbar" style="margin-top:0">
+      <label>
+        <span>Поиск сотрудника</span>
+        <input
+          id="search"
+          placeholder="ФИО, ИНН или ID"
+        >
+      </label>
+
+      <label>
+        <span>Состояние</span>
+
+        <select id="state">
+          <option value="all">
+            Все сотрудники
+          </option>
+          <option value="active">
+            Не заблокированы
+          </option>
+          <option value="blocked">
+            Заблокированы
+          </option>
+          <option value="pending">
+            Ожидают подтверждения
+          </option>
+        </select>
+      </label>
+    </div>
+
+    <div class="actions">
+      <span id="selection" class="muted">
+        Выбрано: 0
+      </span>
+
+      <button
+        id="block-selected"
+        class="danger"
+        disabled
+      >
+        Заблокировать выбранных
+      </button>
+    </div>
+
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>
+              <input
+                id="all"
+                type="checkbox"
+                aria-label="Выбрать отображаемых сотрудников"
+              >
+            </th>
+            <th>Сотрудник</th>
+            <th>ИНН</th>
+            <th>Роль</th>
+            <th>Состояние</th>
+            <th>Действие</th>
+            <th>Данные</th>
+          </tr>
+        </thead>
+
+        <tbody id="rows">
+          <tr>
+            <td class="empty" colspan="7">
+              Выберите магазин.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<dialog id="confirm">
+  <h2>Заблокировать доступ?</h2>
+
+  <p id="confirm-store"></p>
+  <ul id="confirm-names"></ul>
+
+  <p class="muted">
+    Выбранные сотрудники потеряют доступ
+    к кассе в этом магазине после обработки
+    запроса. Для них также будет остановлено
+    дальнейшее обновление УКМ-4.
+  </p>
+
+  <div class="actions">
+    <button id="cancel">Отмена</button>
+
+    <button
+      id="confirm-button"
+      class="danger"
+    >
+      Заблокировать
+    </button>
+  </div>
+</dialog>
+
+{{ stores|json_script:"store-data" }}
+
+<script>
+const $ = id => document.getElementById(id);
+
+const stores = JSON.parse(
+  $("store-data").textContent
+);
+
+const selected = new Set();
+
+let rows = [];
+let visible = [];
+let busy = false;
+let confirming = [];
+
+const dataUrl =
+  "{% url 'ukm4_cashiers_data' %}";
+
+const blockUrl =
+  "{% url 'ukm4_cashiers_block' %}";
+
+const csrf = document.querySelector(
+  '[name=csrfmiddlewaretoken]'
+).value;
+
+function notice(text, bad = false) {
+  $("notice").textContent = text;
+  $("notice").classList.toggle("bad", bad);
+}
+
+function pending(row) {
+  return (
+    !row.blocked
+    && row.submitted_at
+    && Date.now() - Date.parse(
+      row.submitted_at
+    ) < 900000
+    && !row.error
+  );
+}
+
+function eligible(row) {
+  return !row.blocked && !pending(row);
+}
+
+function name(row) {
+  return String(
+    row.fields.name || "Без имени"
+  );
+}
+
+function fillStores() {
+  const current = $("store").value;
+  const term = $("store-search")
+    .value.trim().toLowerCase();
+
+  $("store").replaceChildren(
+    new Option("Выберите магазин", "")
+  );
+
+  stores
+    .filter(store => (
+      store.ukm4store == current
+      || (
+        `${store.ukm4store} `
+        + `${store.name || ""} `
+        + `${store.address || ""}`
+      ).toLowerCase().includes(term)
+    ))
+    .forEach(store => {
+      $("store").add(
+        new Option(
+          `${store.ukm4store} — `
+          + `${store.name || "Без названия"}`,
+          store.ukm4store
+        )
+      );
+    });
+
+  $("store").value = current;
+}
+
+function updateSelection() {
+  $("selection").textContent =
+    `Выбрано: ${selected.size} `
+    + "(до 100 за один раз)";
+
+  $("block-selected").disabled =
+    busy || !selected.size;
+}
+
+function render() {
+  const term = $("search")
+    .value.trim().toLowerCase();
+
+  const state = $("state").value;
+
+  visible = rows.filter(row => {
+    const matchesText = Object
+      .values(row.fields)
+      .join(" ")
+      .toLowerCase()
+      .includes(term);
+
+    const matchesState = (
+      state === "all"
+      || (
+        state === "blocked"
+          ? row.blocked
+          : state === "pending"
+            ? pending(row)
+            : !row.blocked
+      )
+    );
+
+    return matchesText && matchesState;
+  });
+
+  $("rows").replaceChildren();
+
+  for (const row of visible) {
+    const tr = document.createElement("tr");
+
+    function cell(text) {
+      const td = document.createElement("td");
+
+      if (text != null) {
+        td.textContent = String(text);
+      }
+
+      tr.append(td);
+      return td;
+    }
+
+    const cb = document.createElement("input");
+
+    cb.type = "checkbox";
+    cb.checked = selected.has(row.id);
+    cb.disabled = busy || !eligible(row);
+
+    cb.setAttribute(
+      "aria-label",
+      `Выбрать ${name(row)}`
+    );
+
+    cb.onchange = () => {
+      if (
+        cb.checked
+        && selected.size >= 100
+      ) {
+        cb.checked = false;
+
+        notice(
+          "За один раз можно выбрать "
+          + "до 100 сотрудников.",
+          true
+        );
+        return;
+      }
+
+      if (cb.checked) {
+        selected.add(row.id);
+      } else {
+        selected.delete(row.id);
+      }
+
+      updateSelection();
+    };
+
+    cell().append(cb);
+
+    const employee = cell(name(row));
+    const id = document.createElement("div");
+
+    id.className = "muted";
+    id.textContent =
+      `ID кассира: ${row.id}`;
+
+    employee.append(id);
+
+    cell(
+      row.fields.user_inn
+      ?? row.fields.inn
+      ?? "—"
+    );
+
+    cell(
+      row.fields.role_id
+      ?? row.fields.role
+      ?? row.fields.roleid
+      ?? "—"
+    );
+
+    const badge = document.createElement(
+      "span"
+    );
+
+    badge.className = "badge " + (
+      row.blocked
+        ? "blocked"
+        : row.error
+          ? "failed"
+          : pending(row)
+            ? "pending"
+            : row.requested
+              ? "failed"
+              : "active"
+    );
+
+    badge.textContent = (
+      row.blocked
+        ? "Заблокирован"
+        : row.error
+          ? "Ошибка отправки"
+          : pending(row)
+            ? "Ожидает подтверждения"
+            : row.requested
+              ? "Не подтверждено"
+              : "Не заблокирован"
+    );
+
+    cell().append(badge);
+
+    if (row.error) {
+      const hint = document.createElement(
+        "div"
+      );
+
+      hint.className = "muted";
+      hint.textContent = row.error;
+
+      tr.lastChild.append(hint);
+    }
+
+    const button = document.createElement(
+      "button"
+    );
+
+    button.textContent = (
+      row.blocked
+        ? "Заблокирован"
+        : row.requested && !pending(row)
+          ? "Повторить"
+          : "Заблокировать"
+    );
+
+    button.disabled =
+      busy || !eligible(row);
+
+    button.onclick = () => {
+      openConfirm([row.id]);
+    };
+
+    cell().append(button);
+
+    const details = document.createElement(
+      "details"
+    );
+
+    const summary = document.createElement(
+      "summary"
+    );
+
+    const dl = document.createElement("dl");
+
+    summary.textContent = "Все поля";
+    details.append(summary);
+
+    for (
+      const [key, value]
+      of Object.entries(row.fields)
+    ) {
+      const dt = document.createElement("dt");
+      const dd = document.createElement("dd");
+
+      dt.textContent = key;
+
+      dd.textContent = (
+        value == null
+          ? "NULL"
+          : typeof value === "object"
+            ? JSON.stringify(value, null, 2)
+            : String(value)
+      );
+
+      dl.append(dt, dd);
+    }
+
+    details.append(dl);
+    cell().append(details);
+
+    $("rows").append(tr);
+  }
+
+  if (!visible.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+
+    td.colSpan = 7;
+    td.className = "empty";
+
+    td.textContent = rows.length
+      ? "Ничего не найдено."
+      : "Записей нет.";
+
+    tr.append(td);
+    $("rows").append(tr);
+  }
+
+  $("total").textContent = rows.length;
+
+  $("blocked-count").textContent =
+    rows.filter(row => row.blocked).length;
+
+  $("pending-count").textContent =
+    rows.filter(pending).length;
+
+  $("all").checked = false;
+
+  updateSelection();
+}
+
+function setBusy(value) {
+  busy = value;
+
+  $("store").disabled = value;
+  $("store-search").disabled = value;
+  $("refresh").disabled = value;
+
+  render();
+}
+
+async function api(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    cache: "no-store",
+    headers: {
+      "X-Requested-With": "XMLHttpRequest",
+      ...options.headers,
+    },
+  });
+
+  const body = await response.json();
+
+  if (
+    response.status === 401
+    && body.login_url
+  ) {
+    location.assign(body.login_url);
+    throw Error("Требуется вход.");
+  }
+
+  if (!response.ok) {
+    throw Error(
+      body.error
+      || "Не удалось выполнить запрос."
+    );
+  }
+
+  return body;
+}
+
+async function refresh() {
+  if (
+    busy
+    || !$("store").value
+  ) {
+    return;
+  }
+
+  setBusy(true);
+  notice("Загружаю сотрудников…");
+
+  try {
+    const data = await api(
+      `${dataUrl}?store_id=`
+      + encodeURIComponent(
+        $("store").value
+      )
+    );
+
+    rows = data.rows;
+
+    for (const id of selected) {
+      if (!rows.some(row => (
+        row.id === id
+        && eligible(row)
+      ))) {
+        selected.delete(id);
+      }
+    }
+
+    notice(
+      `${data.store_id} — `
+      + `${data.store_name}. `
+      + "Обновлено: "
+      + new Date().toLocaleTimeString(
+        "ru-RU"
+      )
+    );
+
+  } catch (error) {
+    rows = [];
+    selected.clear();
+
+    notice(error.message, true);
+
+  } finally {
+    setBusy(false);
+  }
+}
+
+function openConfirm(ids) {
+  if (busy) {
+    return;
+  }
+
+  confirming = ids.filter(id => (
+    rows.some(row => (
+      row.id === id
+      && eligible(row)
+    ))
+  ));
+
+  if (!confirming.length) {
+    return;
+  }
+
+  $("confirm-store").textContent =
+    $("store").selectedOptions[0]
+      .textContent;
+
+  $("confirm-names").replaceChildren();
+
+  for (const id of confirming) {
+    const row = rows.find(
+      row => row.id === id
+    );
+
+    const li = document.createElement("li");
+
+    li.textContent =
+      `${name(row)} · ID ${id}`;
+
+    $("confirm-names").append(li);
+  }
+
+  $("confirm-button").textContent =
+    `Заблокировать: ${confirming.length}`;
+
+  $("confirm").showModal();
+}
+
+$("confirm-button").onclick = async () => {
+  const ids = [...confirming];
+
+  const store_id = Number(
+    $("store").value
+  );
+
+  $("confirm").close();
+
+  if (busy) {
+    return;
+  }
+
+  setBusy(true);
+  notice("Отправляю запрос на блокировку…");
+
+  try {
+    const result = await api(
+      blockUrl,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrf,
+        },
+        body: JSON.stringify({
+          store_id,
+          cashier_ids: ids,
+        }),
+      }
+    );
+
+    selected.clear();
+
+    setBusy(false);
+    await refresh();
+
+    notice(
+      `Отправлено: ${result.submitted}. `
+      + "Статус «Заблокирован» появится "
+      + "после подтверждения в базе. "
+      + "При ожидании список обновляется "
+      + "автоматически."
+    );
+
+  } catch (error) {
+    notice(error.message, true);
+
+  } finally {
+    setBusy(false);
+  }
+};
+
+$("cancel").onclick = () => {
+  $("confirm").close();
+};
+
+$("store-search").oninput = fillStores;
+$("search").oninput = render;
+$("state").onchange = render;
+$("refresh").onclick = refresh;
+
+$("store").onchange = () => {
+  rows = [];
+  selected.clear();
+  render();
+
+  if ($("store").value) {
+    refresh();
+  } else {
+    notice("Сначала выберите магазин.");
+  }
+};
+
+$("block-selected").onclick = () => {
+  openConfirm([...selected]);
+};
+
+$("all").onchange = event => {
+  for (
+    const row
+    of visible.filter(eligible)
+  ) {
+    if (event.target.checked) {
+      if (selected.size >= 100) {
+        break;
+      }
+
+      selected.add(row.id);
+
+    } else {
+      selected.delete(row.id);
+    }
+  }
+
+  render();
+};
+
+fillStores();
+
+setInterval(() => {
+  if (
+    !busy
+    && !$("confirm").open
+    && rows.some(pending)
+  ) {
+    refresh();
+  }
+}, 5000);
+</script>
+</body>
+</html>
