@@ -6,6 +6,7 @@ from django.conf.urls.static import static
 from frostapp.ukm_store_access import ukm_store_access
 from frostapp import views
 from frostapp import inactive_access as ia
+from frostapp import ukm4_cashiers_views as ukm4_cashiers
 from frostapp.views import (
     queue_create,
     queue_update,
@@ -212,6 +213,22 @@ urlpatterns = [
         "reports/directors/run/",
         views.directors_report_run,
         name="directors_report_run",
+    ),
+
+    path(
+        "ukm4/cashiers/",
+        ukm4_cashiers.ukm4_cashiers_page,
+        name="ukm4_cashiers_page",
+    ),
+    path(
+        "ukm4/cashiers/data/",
+        ukm4_cashiers.ukm4_cashiers_data,
+        name="ukm4_cashiers_data",
+    ),
+    path(
+        "ukm4/cashiers/block/",
+        ukm4_cashiers.ukm4_cashiers_block,
+        name="ukm4_cashiers_block",
     ),
 
     path(
