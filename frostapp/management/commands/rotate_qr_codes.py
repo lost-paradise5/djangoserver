@@ -33,6 +33,7 @@ from frostapp.services.ukm4_verification import (
     start_batch,
     close_batch,
     create_check,
+    enqueue_global_alert,
 )
 
 from frostapp.services.ukm_rotation_bitrix_auth import (
@@ -46,6 +47,7 @@ from datetime import timezone as dt_tz
 import logging
 import os
 import time
+import uuid
 import json
 import requests
 
@@ -256,6 +258,12 @@ class Command(BaseCommand):
         target_system = str(opts["system"]).lower()
         self.target_system = target_system
         self._ukm4_batch_id = None
+        self._rotation_alert_key = str(
+            uuid.uuid4()
+        )
+
+        self._rotation_failure_reason = ""
+        self._rotation_updates_started = False
         recorder = UkmRotationRunRecorder(opts.get("run_id"))
 
         self._rotation_initiator = (
@@ -607,6 +615,11 @@ class Command(BaseCommand):
                         self._onec_stats,
                     ) = self._load_onec_working_employees()
                 except Exception as exc:
+                    self._rotation_failure_reason = (
+                        "Не удалось получить обязательные "
+                        "данные из 1С. Обновление остановлено "
+                        "до изменения паролей."
+                    )
                     elapsed = time.monotonic() - started_at
                     error_text = (
                         "Ночная ротация остановлена до внесения изменений. "
@@ -665,6 +678,9 @@ class Command(BaseCommand):
             for chunk in batched(qs, bs):
                 for user in chunk:
                     processed += 1
+
+                    if not opts["dry_run"]:
+                        self._rotation_updates_started = True
 
                     status, info = self._rotate_one_user(
                         user=user,
@@ -777,6 +793,38 @@ class Command(BaseCommand):
             error_text = (
                 f"{type(exc).__name__}: {exc}"
             )
+
+            if not opts["dry_run"]:
+                try:
+                    event_id = (
+                        self._rotation_run_id
+                        or self._rotation_alert_key
+                    )
+
+                    enqueue_global_alert(
+                        event_key=(
+                            f"{target_system}:{event_id}"
+                        ),
+                        system=target_system,
+                        reason=(
+                            self._rotation_failure_reason
+                            or (
+                                "Общая ошибка ротации: "
+                                + type(exc).__name__
+                            )
+                        ),
+                        updates_started=(
+                            self._rotation_updates_started
+                        ),
+                    )
+
+                except Exception as alert_exc:
+                    logger.error(
+                        "[ROTATE][GLOBAL_ALERT] "
+                        "Не удалось сохранить "
+                        "предупреждение: %s",
+                        type(alert_exc).__name__,
+                    )
 
             close_batch(
                 self._ukm4_batch_id,
