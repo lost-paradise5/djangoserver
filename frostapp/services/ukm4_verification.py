@@ -1447,3 +1447,182 @@ def send_one_store_alert():
         ])
 
     return True
+
+
+
+
+
+
+
+def enqueue_global_alert(
+    *,
+    event_key,
+    system,
+    reason,
+    updates_started,
+):
+    enabled = env(
+        "UKM4_STORE_ALERTS_ENABLED",
+        "1",
+    ).lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+    if not enabled:
+        return
+
+    chat_id = int(
+        env(
+            "UKM4_STORE_ALERT_CHAT_ID",
+            "-80639054600805",
+        )
+    )
+
+    bot_url = env(
+        "UKM4_BACKUP_BOT_URL",
+        "https://max.ru/id0300005666_bot",
+    )
+
+    if (
+        not chat_id
+        or not bot_url.startswith(
+            "https://max.ru/"
+        )
+        or len(bot_url) > 300
+    ):
+        raise ValueError(
+            "Проверьте настройки общего "
+            "предупреждения MAX"
+        )
+
+    tz_name = env(
+        "ROTATION_TZ",
+        "Asia/Irkutsk",
+    )
+
+    stamp = (
+        timezone.now()
+        .astimezone(ZoneInfo(tz_name))
+        .strftime("%d.%m.%Y %H:%M")
+    )
+
+    progress = (
+        "Часть данных могла быть отправлена. "
+        "Полное обновление не подтверждено."
+        if updates_started
+        else (
+            "Отправка новых паролей "
+            "в магазины не началась."
+        )
+    )
+
+    body = "\n".join([
+        "⚠️ Общее предупреждение для всех магазинов",
+        (
+            "Ротация паролей "
+            f"{system.upper()} не завершена."
+        ),
+        f"Время: {stamp} ({tz_name})",
+        str(reason)[:500],
+        progress,
+        "",
+        (
+            "Если вход по бейджу недоступен, "
+            "используйте резервный бейдж."
+        ),
+        "Бот для резервного бейджа:",
+        bot_url,
+    ])
+
+    sql(
+        """
+        INSERT INTO ukm_rotation_alert_outbox (
+            event_key,
+            chat_id,
+            text
+        )
+        VALUES (%s, %s, %s)
+
+        ON CONFLICT (event_key) DO NOTHING
+        """,
+        [
+            event_key,
+            chat_id,
+            body,
+        ],
+    )
+
+
+def send_one_global_alert():
+    from frostapp.views import (
+        send_max_to_chat,
+    )
+
+    rows = sql(
+        """
+        SELECT *
+        FROM ukm_rotation_alert_outbox
+        WHERE sent_at IS NULL
+          AND next_attempt_at <= now()
+        ORDER BY id
+        LIMIT 1
+        """
+    )
+
+    if not rows:
+        return False
+
+    item = rows[0]
+
+    message_id = send_max_to_chat(
+        item["chat_id"],
+        item["text"],
+    )
+
+    if message_id:
+        sql(
+            """
+            UPDATE ukm_rotation_alert_outbox
+            SET sent_at=now(),
+                attempts=attempts+1,
+                message_id=%s,
+                last_error=''
+            WHERE id=%s
+              AND sent_at IS NULL
+            """,
+            [
+                message_id,
+                item["id"],
+            ],
+        )
+
+    else:
+        delay = min(
+            3600,
+            15 * 2 ** min(
+                item["attempts"],
+                8,
+            ),
+        )
+
+        sql(
+            """
+            UPDATE ukm_rotation_alert_outbox
+            SET attempts=attempts+1,
+                last_error=%s,
+                next_attempt_at =
+                    now() + %s * interval '1 second'
+            WHERE id=%s
+              AND sent_at IS NULL
+            """,
+            [
+                "MAX не подтвердил отправку",
+                delay,
+                item["id"],
+            ],
+        )
+
+    return True
