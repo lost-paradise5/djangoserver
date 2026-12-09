@@ -15,6 +15,7 @@ from frostapp.services.ukm4_verification import (
     send_one,
     queue_store_alerts,
     send_one_store_alert,
+    send_one_global_alert,
 )
 
 
@@ -87,12 +88,19 @@ class Command(BaseCommand):
                 queue_store_alerts()
                 queue_reports()
 
-                # За один проход выполняем одну отправку.
-                # Предупреждения магазинам идут первыми.
+                
+                # Сначала общее аварийное сообщение.
                 attempted_delivery = (
-                    send_one_store_alert()
+                    send_one_global_alert()
                 )
 
+                # Затем предупреждения по магазинам.
+                if not attempted_delivery:
+                    attempted_delivery = (
+                        send_one_store_alert()
+                    )
+
+                # Затем подробные отчёты администратору.
                 if not attempted_delivery:
                     attempted_delivery = send_one()
 
